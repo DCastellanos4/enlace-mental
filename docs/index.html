@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Enlace Mental — Project Documentation</title>
+  <title>Enlace Mental — Architecture &amp; Docs</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800;900&display=swap" rel="stylesheet">
@@ -47,7 +47,7 @@
     }
     h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 900; margin: 0 0 0.5rem; line-height: 1.1; }
     h2 {
-      font-size: 1.45rem;
+      font-size: 1.4rem;
       font-weight: 900;
       margin: 2.25rem 0 1rem;
       display: inline-block;
@@ -80,6 +80,7 @@
       margin-top: 0.5rem;
     }
     .btn.secondary { background: var(--secondary); }
+    .btn.green { background: var(--success); }
     .btn:hover { transform: translateY(2px); box-shadow: 2px 2px 0 var(--dark); }
     table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.92rem; }
     th, td { border: 2px solid var(--dark); padding: 0.55rem 0.75rem; text-align: left; }
@@ -105,40 +106,41 @@
 <body>
   <div class="container">
     <section class="hero">
-      <span class="badge">DAW Capstone · Technical Docs</span>
+      <span class="badge">Full-Stack · Real-Time WebSockets</span>
       <h1>🧠 Enlace Mental</h1>
-      <p>Real-time cooperative word-convergence game built with <strong>React 19</strong>, <strong>Express</strong>, <strong>Socket.IO</strong>, and <strong>SQLite</strong>.</p>
-      <a class="btn" href="https://github.com/DCastellanos4/enlace-mental" target="_blank" rel="noreferrer">GitHub Repository</a>
-      <a class="btn secondary" href="#api">API &amp; WebSockets</a>
+      <p>Multiplayer word-convergence game. Players have 30 seconds to submit a secret word without hints and converge across rounds until everyone matches.</p>
+      <a class="btn green" href="https://enlace-mental-nine.vercel.app" target="_blank" rel="noreferrer">Live Demo</a>
+      <a class="btn" href="https://github.com/DCastellanos4/enlace-mental" target="_blank" rel="noreferrer">Source Code</a>
+      <a class="btn secondary" href="#api">API &amp; Events</a>
     </section>
 
-    <h2>1. Architecture</h2>
+    <h2>1. Architecture &amp; Decisions</h2>
     <div class="grid">
       <div class="card">
-        <h3>Frontend (SPA)</h3>
-        <p>Single-page React app styled with Tailwind CSS v4 and Framer Motion. Maintains a single persistent Socket.IO connection across all game states (<code>auth</code> → <code>lobby</code> → <code>waiting</code> → <code>writing</code> → <code>countdown</code> → <code>reveal</code> → <code>finished</code>).</p>
+        <h3>REST + WebSockets</h3>
+        <p>Stateless auth (<code>/api/auth/*</code>) runs over Express with JWT + <code>bcryptjs</code> + SQLite. Live gameplay runs over a single persistent Socket.IO connection across all UI states.</p>
       </div>
       <div class="card">
-        <h3>Backend (REST + WS)</h3>
-        <p>Express handles stateless JWT authentication (<code>/api/auth/*</code>) backed by SQLite, while Socket.IO manages real-time rooms, round timers, and Levenshtein similarity in memory.</p>
+        <h3>In-Memory Game State</h3>
+        <p>Active rooms and round timers live in Node memory instead of hitting disk every second, keeping broadcast latency near zero and cleaning up timers on disconnect or reset.</p>
       </div>
     </div>
 
-    <h2>2. Game Loop &amp; Fairness</h2>
+    <h2>2. Core Mechanics</h2>
     <div class="card">
       <ul>
-        <li><strong>Anti-cheat payload sanitization:</strong> During <code>writing</code> and <code>countdown</code> phases, <code>getClientPlayers()</code> strips <code>currentWord</code> from broadcasts and only exposes <code>isReady</code>.</li>
-        <li><strong>Normalization:</strong> Words are lowercased, trimmed, and stripped of diacritics (NFD normalization) before comparison.</li>
-        <li><strong>Close-match detection:</strong> When words don't match exactly, pairwise Levenshtein distance is averaged; if <code>0 &lt; avgDist &lt;= 2</code>, a <em>"SO CLOSE!"</em> banner is triggered.</li>
-        <li><strong>Solo Demo Mode:</strong> Hosts can click <em>Add Demo Bot</em> in the waiting room so reviewers can test the full loop alone.</li>
+        <li><strong>Anti-cheat sanitization:</strong> <code>getClientPlayers()</code> strips <code>currentWord</code> from broadcasts during <code>writing</code> and <code>countdown</code>, exposing only <code>isReady</code>.</li>
+        <li><strong>Close-match detection:</strong> Words are normalized (lowercase, trimmed, NFD diacritics stripped). If they don't match, pairwise Levenshtein distance triggers a <em>"SO CLOSE!"</em> alert when <code>0 &lt; avgDist &lt;= 2</code>.</li>
+        <li><strong>Zero-asset SFX:</strong> Pop, countdown tick, and victory fanfare are synthesized in-browser with the Web Audio API.</li>
+        <li><strong>Solo play:</strong> Hosts can add <code>MindBot 🤖</code> in the waiting room to test the full game loop alone.</li>
       </ul>
     </div>
 
-    <h2 id="api">3. REST &amp; Socket.IO Reference</h2>
+    <h2 id="api">3. API &amp; Socket.IO Contract</h2>
     <div class="card">
       <h3>REST Endpoints</h3>
       <table>
-        <thead><tr><th>Method &amp; Path</th><th>Body</th><th>Response</th></tr></thead>
+        <thead><tr><th>Endpoint</th><th>Body</th><th>Response</th></tr></thead>
         <tbody>
           <tr><td><code>POST /api/auth/register</code></td><td><code>{ username, password }</code></td><td><code>{ token, user }</code></td></tr>
           <tr><td><code>POST /api/auth/login</code></td><td><code>{ username, password }</code></td><td><code>{ token, user }</code></td></tr>
@@ -149,35 +151,28 @@
     </div>
 
     <div class="card">
-      <h3>Socket.IO Events</h3>
+      <h3>Socket.IO Events (Client → Server)</h3>
       <table>
-        <thead><tr><th>Event (Client → Server)</th><th>Payload</th><th>Description</th></tr></thead>
+        <thead><tr><th>Event</th><th>Payload</th><th>Action</th></tr></thead>
         <tbody>
-          <tr><td><code>createRoom</code></td><td><code>{ username }</code></td><td>Creates a 5-char room and sets caller as host</td></tr>
-          <tr><td><code>joinRoom</code></td><td><code>{ roomCode, username }</code></td><td>Joins an existing waiting room (max 8 players)</td></tr>
-          <tr><td><code>addBot</code></td><td><code>{ roomCode }</code></td><td>Adds <code>MindBot 🤖</code> for solo testing (host only)</td></tr>
-          <tr><td><code>startGame</code></td><td><code>{ roomCode }</code></td><td>Starts round 1 and the 30s write timer (host only)</td></tr>
-          <tr><td><code>submitWord</code></td><td><code>{ roomCode, word }</code></td><td>Submits word (max 50 chars); triggers countdown if all ready</td></tr>
-          <tr><td><code>resetGame</code></td><td><code>{ roomCode }</code></td><td>Resets room back to waiting lobby (host only)</td></tr>
+          <tr><td><code>createRoom</code></td><td><code>{ username }</code></td><td>Creates a 5-char room and assigns host</td></tr>
+          <tr><td><code>joinRoom</code></td><td><code>{ roomCode, username }</code></td><td>Joins a waiting room (max 8 players)</td></tr>
+          <tr><td><code>addBot</code></td><td><code>{ roomCode }</code></td><td>Adds <code>MindBot 🤖</code> (host only)</td></tr>
+          <tr><td><code>startGame</code></td><td><code>{ roomCode }</code></td><td>Starts round 1 and 30s server timer (host only)</td></tr>
+          <tr><td><code>submitWord</code></td><td><code>{ roomCode, word }</code></td><td>Submits word (max 50 chars); starts countdown when all ready</td></tr>
+          <tr><td><code>resetGame</code></td><td><code>{ roomCode }</code></td><td>Clears timers and returns room to lobby (host only)</td></tr>
         </tbody>
       </table>
     </div>
 
-    <h2>4. Free Deployment (CV Demo)</h2>
+    <h2>4. Run Locally</h2>
     <div class="card">
-      <pre># 1. Backend on Render (Free Web Service)
-Root Directory: backend
-Build Command:  npm install
-Start Command:  npm start
-Env Vars:       CORS_ORIGIN=https://your-app.vercel.app
-                JWT_SECRET=&lt;random-long-secret&gt;
-
-# 2. Frontend on Vercel (Free Hobby)
-Root Directory: frontend
-Env Vars:       VITE_BACKEND_URL=https://your-api.onrender.com</pre>
+      <pre>git clone https://github.com/DCastellanos4/enlace-mental.git
+cd enlace-mental
+docker compose up --build</pre>
     </div>
 
-    <footer>Enlace Mental · Built by David Castellanos</footer>
+    <footer>Enlace Mental · David Castellanos</footer>
   </div>
 </body>
 </html>

@@ -6,39 +6,26 @@
 ![Tailwind](https://img.shields.io/badge/Tailwind-4-06B6D4?logo=tailwindcss&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)
 
-A real-time multiplayer word-convergence game. Players enter a shared room and have 30 seconds to type a secret word—no hints, no chat. Words are revealed simultaneously: if everyone matches, you win; if not, you see what others wrote and try to converge in the next round.
+Real-time multiplayer word-convergence game built with React 19, Express, Socket.IO, and SQLite. Players join a room and have 30 seconds to submit a word without hints; words reveal simultaneously, and players try to converge across rounds.
 
-- **Documentation (GitHub Pages):** [dcastellanos4.github.io/enlace-mental](https://dcastellanos4.github.io/enlace-mental/)
-- **Live Demo:** [enlace-mental-nine.vercel.app](https://enlace-mental-nine.vercel.app)
-
-> Built as a DAW (Web Application Development) Capstone Project.
+- **Live Demo:** [enlace-mental-nine.vercel.app](https://enlace-mental-nine.vercel.app) *(tip: use **Guest** + **Add Demo Bot** to play solo)*
+- **Technical Docs:** [dcastellanos4.github.io/enlace-mental](https://dcastellanos4.github.io/enlace-mental/)
 
 ---
 
-## How It Works
+## Engineering Highlights
 
-1. Sign in, register, or jump straight in with **Guest** mode.
-2. Create a room and share the 5-character code—or click **Add Demo Bot** to test solo.
-3. The host clicks **START!**.
-4. Everyone has **30 seconds** to submit a word.
-5. **3-2-1 Reveal:**
-   - **Exact match** (case- & accent-insensitive) → Confetti & Victory!
-   - **Close match** (average Levenshtein distance ≤ 2) → *"SO CLOSE!"* alert.
-   - **No match** → Previous words stay visible so players can converge next round.
+- **Hybrid REST + WebSocket architecture:** Stateless JWT + `bcryptjs` auth over Express; persistent Socket.IO rooms for sub-second game ticks and state sync.
+- **Server-authoritative & anti-cheat:** Round timers run on the server; `currentWord` is stripped from room broadcasts until the `reveal` phase so players cannot inspect opponent answers in DevTools.
+- **Close-match detection:** Normalizes diacritics/case (NFD) and computes pairwise Levenshtein distance to flag near-misses (`avgDist <= 2`).
+- **Zero-asset audio:** Sound effects synthesized client-side via the Web Audio API.
+- **Containerized:** Multi-stage Nginx frontend + Node backend via Docker Compose.
 
 ---
 
-## Tech Stack
+## Quick Start
 
-- **Frontend:** React 19, Vite, Tailwind CSS v4, Framer Motion, Socket.IO Client, Canvas Confetti, Web Audio API (procedural SFX).
-- **Backend:** Node.js, Express 5, Socket.IO 4.8 (in-memory room state + timers), SQLite3, JWT + bcryptjs.
-- **DevOps:** Docker & Docker Compose (Nginx multi-stage build for frontend).
-
----
-
-## Run Locally
-
-### With Docker
+### Docker
 
 ```bash
 git clone https://github.com/DCastellanos4/enlace-mental.git
@@ -46,72 +33,27 @@ cd enlace-mental
 docker compose up --build
 ```
 
-- Frontend: `http://localhost:8080`
-- Backend: `http://localhost:3001`
+Frontend at `http://localhost:8080`, backend at `http://localhost:3001`.
 
-### Without Docker
+### Manual
 
 ```bash
 # Terminal 1 — Backend
-cd backend
-cp .env.example .env
-npm install
-npm run dev
-```
+cd backend && cp .env.example .env && npm install && npm run dev
 
-```bash
 # Terminal 2 — Frontend
-cd frontend
-cp .env.example .env
-npm install
-npm run dev
+cd frontend && cp .env.example .env && npm install && npm run dev
 ```
 
-- Frontend: `http://localhost:5173`
-- Backend: `http://localhost:3001`
+Frontend at `http://localhost:5173`, backend at `http://localhost:3001`.
 
 ---
 
 ## Environment Variables
 
-### Backend (`backend/.env`)
-
-| Variable | Default | Description |
-|---|---|---|
-| `PORT` | `3001` | HTTP & WebSocket server port |
-| `CORS_ORIGIN` | `http://localhost:5173` | Allowed frontend origin |
-| `JWT_SECRET` | `dev_secret_local` | Secret key for signing JWTs |
-
-### Frontend (`frontend/.env`)
-
-| Variable | Default | Description |
-|---|---|---|
-| `VITE_BACKEND_URL` | `http://localhost:3001` | Backend API & Socket.IO URL |
-
----
-
-## Project Structure
-
-```text
-enlace-mental/
-├── backend/
-│   ├── src/
-│   │   ├── controllers/   # Auth controller (register, login, guest)
-│   │   ├── db/            # SQLite initialization
-│   │   ├── routes/        # /api/auth routes
-│   │   ├── sockets/       # Real-time rooms, timers, Levenshtein & Demo Bot
-│   │   └── server.js      # Express + Socket.IO entry point
-│   ├── Dockerfile
-│   └── .env.example
-├── frontend/
-│   ├── src/
-│   │   ├── components/    # Animated Logo
-│   │   ├── utils/         # Web Audio API sound effects
-│   │   └── App.jsx        # SPA views & Socket.IO client
-│   ├── Dockerfile
-│   ├── nginx.conf
-│   └── .env.example
-├── docs/                  # GitHub Pages documentation site
-├── docker-compose.yml
-└── README.md
-```
+| Service | Variable | Default | Purpose |
+|---|---|---|---|
+| Backend | `PORT` | `3001` | HTTP & Socket.IO port |
+| Backend | `CORS_ORIGIN` | `http://localhost:5173` | Allowed frontend origin |
+| Backend | `JWT_SECRET` | `dev_secret_local` | JWT signing key |
+| Frontend | `VITE_BACKEND_URL` | `http://localhost:3001` | Backend API & Socket.IO URL |
