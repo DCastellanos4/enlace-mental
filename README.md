@@ -9,7 +9,7 @@
 A real-time multiplayer word-convergence game. Players enter a shared room and have 30 seconds to type a secret word—no hints, no chat. Words are revealed simultaneously: if everyone matches, you win; if not, you see what others wrote and try to converge in the next round.
 
 - **Documentation (GitHub Pages):** [dcastellanos4.github.io/enlace-mental](https://dcastellanos4.github.io/enlace-mental/)
-- **Live Demo:** *(Add your Vercel URL here after deploying)*
+- **Live Demo:** [enlace-mental-nine.vercel.app](https://enlace-mental-nine.vercel.app)
 
 > Built as a DAW (Web Application Development) Capstone Project.
 
