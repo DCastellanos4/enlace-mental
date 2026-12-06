@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Enlace Mental — Project Documentation</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;800;900&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #FEFCE8;
+      --card: #FFFFFF;
+      --dark: #0F172A;
+      --primary: #8B5CF6;
+      --secondary: #EC4899;
+      --accent: #FBBF24;
+      --success: #10B981;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Poppins', system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--dark);
+      line-height: 1.6;
+    }
+    .container { max-width: 960px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+    .hero {
+      background: var(--card);
+      border: 4px solid var(--dark);
+      border-radius: 1.75rem;
+      padding: 2rem;
+      box-shadow: 8px 8px 0 var(--dark);
+      margin-bottom: 2rem;
+    }
+    .badge {
+      display: inline-block;
+      background: var(--accent);
+      border: 3px solid var(--dark);
+      border-radius: 999px;
+      padding: 0.2rem 0.85rem;
+      font-weight: 800;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      margin-bottom: 0.75rem;
+    }
+    h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 900; margin: 0 0 0.5rem; line-height: 1.1; }
+    h2 {
+      font-size: 1.45rem;
+      font-weight: 900;
+      margin: 2.25rem 0 1rem;
+      display: inline-block;
+      background: var(--accent);
+      border: 3px solid var(--dark);
+      padding: 0.25rem 0.9rem;
+      border-radius: 0.75rem;
+      box-shadow: 4px 4px 0 var(--dark);
+    }
+    .card {
+      background: var(--card);
+      border: 4px solid var(--dark);
+      border-radius: 1.25rem;
+      padding: 1.25rem 1.5rem;
+      box-shadow: 6px 6px 0 var(--dark);
+      margin-bottom: 1.25rem;
+    }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 1rem; }
+    .btn {
+      display: inline-block;
+      text-decoration: none;
+      font-weight: 800;
+      padding: 0.65rem 1.25rem;
+      border: 3px solid var(--dark);
+      border-radius: 0.9rem;
+      box-shadow: 4px 4px 0 var(--dark);
+      color: #fff;
+      background: var(--primary);
+      margin-right: 0.6rem;
+      margin-top: 0.5rem;
+    }
+    .btn.secondary { background: var(--secondary); }
+    .btn:hover { transform: translateY(2px); box-shadow: 2px 2px 0 var(--dark); }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.5rem; font-size: 0.92rem; }
+    th, td { border: 2px solid var(--dark); padding: 0.55rem 0.75rem; text-align: left; }
+    th { background: #F1F5F9; font-weight: 800; }
+    code {
+      background: #F1F5F9;
+      border: 1.5px solid #CBD5E1;
+      border-radius: 0.35rem;
+      padding: 0.1rem 0.35rem;
+      font-size: 0.88em;
+    }
+    pre {
+      background: var(--dark);
+      color: #F8FAFC;
+      padding: 1rem;
+      border-radius: 0.9rem;
+      overflow-x: auto;
+      font-size: 0.88rem;
+    }
+    footer { margin-top: 3rem; text-align: center; font-weight: 700; opacity: 0.7; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <section class="hero">
+      <span class="badge">DAW Capstone · Technical Docs</span>
+      <h1>🧠 Enlace Mental</h1>
+      <p>Real-time cooperative word-convergence game built with <strong>React 19</strong>, <strong>Express</strong>, <strong>Socket.IO</strong>, and <strong>SQLite</strong>.</p>
+      <a class="btn" href="https://github.com/DCastellanos4/enlace-mental" target="_blank" rel="noreferrer">GitHub Repository</a>
+      <a class="btn secondary" href="#api">API &amp; WebSockets</a>
+    </section>
+
+    <h2>1. Architecture</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Frontend (SPA)</h3>
+        <p>Single-page React app styled with Tailwind CSS v4 and Framer Motion. Maintains a single persistent Socket.IO connection across all game states (<code>auth</code> → <code>lobby</code> → <code>waiting</code> → <code>writing</code> → <code>countdown</code> → <code>reveal</code> → <code>finished</code>).</p>
+      </div>
+      <div class="card">
+        <h3>Backend (REST + WS)</h3>
+        <p>Express handles stateless JWT authentication (<code>/api/auth/*</code>) backed by SQLite, while Socket.IO manages real-time rooms, round timers, and Levenshtein similarity in memory.</p>
+      </div>
+    </div>
+
+    <h2>2. Game Loop &amp; Fairness</h2>
+    <div class="card">
+      <ul>
+        <li><strong>Anti-cheat payload sanitization:</strong> During <code>writing</code> and <code>countdown</code> phases, <code>getClientPlayers()</code> strips <code>currentWord</code> from broadcasts and only exposes <code>isReady</code>.</li>
+        <li><strong>Normalization:</strong> Words are lowercased, trimmed, and stripped of diacritics (NFD normalization) before comparison.</li>
+        <li><strong>Close-match detection:</strong> When words don't match exactly, pairwise Levenshtein distance is averaged; if <code>0 &lt; avgDist &lt;= 2</code>, a <em>"SO CLOSE!"</em> banner is triggered.</li>
+        <li><strong>Solo Demo Mode:</strong> Hosts can click <em>Add Demo Bot</em> in the waiting room so reviewers can test the full loop alone.</li>
+      </ul>
+    </div>
+
+    <h2 id="api">3. REST &amp; Socket.IO Reference</h2>
+    <div class="card">
+      <h3>REST Endpoints</h3>
+      <table>
+        <thead><tr><th>Method &amp; Path</th><th>Body</th><th>Response</th></tr></thead>
+        <tbody>
+          <tr><td><code>POST /api/auth/register</code></td><td><code>{ username, password }</code></td><td><code>{ token, user }</code></td></tr>
+          <tr><td><code>POST /api/auth/login</code></td><td><code>{ username, password }</code></td><td><code>{ token, user }</code></td></tr>
+          <tr><td><code>POST /api/auth/guest</code></td><td><code>{ username }</code></td><td><code>{ token, user }</code></td></tr>
+          <tr><td><code>GET /api/health</code></td><td>—</td><td><code>{ status: "ok" }</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h3>Socket.IO Events</h3>
+      <table>
+        <thead><tr><th>Event (Client → Server)</th><th>Payload</th><th>Description</th></tr></thead>
+        <tbody>
+          <tr><td><code>createRoom</code></td><td><code>{ username }</code></td><td>Creates a 5-char room and sets caller as host</td></tr>
+          <tr><td><code>joinRoom</code></td><td><code>{ roomCode, username }</code></td><td>Joins an existing waiting room (max 8 players)</td></tr>
+          <tr><td><code>addBot</code></td><td><code>{ roomCode }</code></td><td>Adds <code>MindBot 🤖</code> for solo testing (host only)</td></tr>
+          <tr><td><code>startGame</code></td><td><code>{ roomCode }</code></td><td>Starts round 1 and the 30s write timer (host only)</td></tr>
+          <tr><td><code>submitWord</code></td><td><code>{ roomCode, word }</code></td><td>Submits word (max 50 chars); triggers countdown if all ready</td></tr>
+          <tr><td><code>resetGame</code></td><td><code>{ roomCode }</code></td><td>Resets room back to waiting lobby (host only)</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h2>4. Free Deployment (CV Demo)</h2>
+    <div class="card">
+      <pre># 1. Backend on Render (Free Web Service)
+Root Directory: backend
+Build Command:  npm install
+Start Command:  npm start
+Env Vars:       CORS_ORIGIN=https://your-app.vercel.app
+                JWT_SECRET=&lt;random-long-secret&gt;
+
+# 2. Frontend on Vercel (Free Hobby)
+Root Directory: frontend
+Env Vars:       VITE_BACKEND_URL=https://your-api.onrender.com</pre>
+    </div>
+
+    <footer>Enlace Mental · Built by David Castellanos</footer>
+  </div>
+</body>
+</html>

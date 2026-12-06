@@ -37,7 +37,7 @@ export const Logo = () => (
       whileHover={{ scale: 1.05, rotate: 5 }}
       className="relative z-10 w-48 h-48 drop-shadow-[8px_8px_0px_rgba(15,23,42,1)] rounded-[2rem] overflow-hidden border-4 border-brand-dark bg-white"
     >
-       <img src={logoApp} alt="Logo de Enlace Mental" className="w-full h-full object-cover" />
+       <img src={logoApp} alt="Enlace Mental Logo" className="w-full h-full object-cover" />
     </motion.div>
   </div>
 );

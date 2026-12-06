@@ -79,6 +79,8 @@ function App() {
   const [closeMatch, setCloseMatch] = useState(false);
   const [copied, setCopied] = useState(false);
   const [totalRounds, setTotalRounds] = useState(1);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authSlow, setAuthSlow] = useState(false);
   
   // Tema oscuro/claro: persistimos la preferencia en localStorage para que
   // el usuario no tenga que volver a elegirlo cada vez que abre la app.
@@ -175,7 +177,7 @@ function App() {
       setCurrentRoom(null);
       setPlayers([]);
       setGameState('lobby');
-      setError('Has sido expulsado de la sala.');
+      setError('You were kicked from the room.');
     });
 
     // IMPORTANTE: Cleanup function de useEffect — se ejecuta cuando el componente
@@ -198,34 +200,43 @@ function App() {
   // el endpoint correspondiente, reduciendo la duplicación de código.
   const handleAuth = async (e, type) => {
     e.preventDefault();
-    initAudio(); // Los navegadores bloquean el audio hasta que hay una interacción del usuario; lo iniciamos aquí.
-    if (!authUsername.trim()) return setError('Introduce un apodo genial');
-    if (type !== 'guest' && !authPassword.trim()) return setError('Falta la contraseña');
-    
+    if (authLoading) return;
+    initAudio(); // Browsers block audio until user interaction; initialize here.
+    if (!authUsername.trim()) return setError('Enter a cool nickname');
+    if (type !== 'guest' && !authPassword.trim()) return setError('Password is required');
+
+    setAuthLoading(true);
+    setAuthSlow(false);
+    setError('');
+    const slowTimer = setTimeout(() => setAuthSlow(true), 3000);
+
     try {
       const res = await fetch(`${BACKEND_URL}/api/auth/${type}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          username: authUsername.trim(), 
+        body: JSON.stringify({
+          username: authUsername.trim(),
           ...(type !== 'guest' && { password: authPassword })
         })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data) throw new Error(data?.error || 'Server error. Please try again.');
       if (data.error) throw new Error(data.error);
-      
+
       setToken(data.token);
       setCurrentUser(data.user);
-      
-      // Persistimos el token y el usuario en localStorage para sobrevivir a recargas de página.
-      // Solo guardamos datos no sensibles: nunca guardamos la contraseña en el cliente.
+
       localStorage.setItem('em_token', data.token);
       localStorage.setItem('em_user', JSON.stringify(data.user));
 
       setGameState('lobby');
       setError('');
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Could not reach server');
+    } finally {
+      clearTimeout(slowTimer);
+      setAuthLoading(false);
+      setAuthSlow(false);
     }
   };
 
@@ -245,11 +256,11 @@ function App() {
   const handleJoinRoom = (e) => {
     e.preventDefault();
     initAudio();
-    if (!roomCode.trim()) return setError('¿Y el código?');
+    if (!roomCode.trim()) return setError('Enter a room code');
 
-    socket.emit('joinRoom', { roomCode: roomCode.toUpperCase(), username: currentUser.username }, (response) => {
+    socket.emit('joinRoom', { roomCode: roomCode.trim().toUpperCase(), username: currentUser.username }, (response) => {
       if (response.success) {
-        setCurrentRoom(roomCode.toUpperCase());
+        setCurrentRoom(roomCode.trim().toUpperCase());
         setGameState('waiting');
         setError('');
       } else {
@@ -279,9 +290,13 @@ function App() {
     socket.emit('kickPlayer', { roomCode: currentRoom, targetSocketId: targetId });
   };
 
+  const handleAddBot = () => {
+    socket.emit('addBot', { roomCode: currentRoom });
+  };
+
   const handleStartGame = () => {
     if (players.length < 2) {
-      setError('¡Necesitas al menos un amigo para jugar!');
+      setError('You need at least one friend (or add the Demo Bot)!');
       setTimeout(() => setError(''), 3000);
       return;
     }
@@ -325,7 +340,7 @@ function App() {
     return (
       <div className={`min-h-screen flex flex-col items-center justify-center ${rawBgColorClass}`}>
         <RefreshCw className="animate-spin text-brand-primary mb-4" size={48} />
-        <p className="font-black text-brand-dark animate-pulse">Sincronizando mente...</p>
+        <p className="font-black text-brand-dark animate-pulse">Syncing minds...</p>
       </div>
     );
   }
@@ -355,8 +370,8 @@ function App() {
             <div className="flex bg-gray-100/50 p-1.5 rounded-2xl border-4 border-brand-dark mb-8 relative gap-1">
               {[
                 { id: 'login', label: 'Login', color: 'text-brand-primary' },
-                { id: 'register', label: 'Nuevo', color: 'text-brand-secondary' },
-                { id: 'guest', label: 'Invitado', color: 'text-brand-accent' }
+                { id: 'register', label: 'Sign Up', color: 'text-brand-secondary' },
+                { id: 'guest', label: 'Guest', color: 'text-brand-accent' }
               ].map((tab) => (
                 <button 
                   key={tab.id}
@@ -386,7 +401,7 @@ function App() {
                   value={authUsername}
                   onChange={(e) => setAuthUsername(e.target.value)}
                   className={inputClass}
-                  placeholder={authTab === 'guest' ? 'Tu apodo divertido...' : 'Nombre de usuario'}
+                  placeholder={authTab === 'guest' ? 'Your fun nickname...' : 'Username'}
                   maxLength={15}
                 />
               </div>
@@ -398,21 +413,21 @@ function App() {
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     className={inputClass}
-                    placeholder="Contraseña súper secreta"
+                    placeholder="Super secret password"
                   />
                 </div>
               )}
 
               <motion.button 
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
+                whileHover={{ scale: authLoading ? 1 : 1.02 }}
+                whileTap={{ scale: authLoading ? 1 : 0.98 }}
                 type="submit"
-                onClick={(e) => handleAuth(e, authTab)}
-                className={`w-full text-xl ${btnClass} mt-4
+                disabled={authLoading}
+                className={`w-full text-xl ${btnClass} mt-4 ${authLoading ? 'opacity-70 cursor-wait' : ''}
                   ${authTab === 'guest' ? 'bg-brand-accent text-brand-dark' : authTab === 'login' ? 'bg-brand-primary text-white' : 'bg-brand-secondary text-white'}`}
               >
-                {authTab === 'login' ? <LogIn size={24} /> : authTab === 'register' ? <UserPlus size={24} /> : <UserCircle size={24} />}
-                {authTab === 'login' ? 'Iniciar Sesión' : authTab === 'register' ? 'Crear Cuenta' : 'Entrar Rápido'}
+                {authLoading ? <RefreshCw className="animate-spin" size={24} /> : authTab === 'login' ? <LogIn size={24} /> : authTab === 'register' ? <UserPlus size={24} /> : <UserCircle size={24} />}
+                {authLoading ? (authSlow ? 'Waking up server...' : 'Connecting...') : authTab === 'login' ? 'Sign In' : authTab === 'register' ? 'Create Account' : 'Quick Play'}
               </motion.button>
             </form>
           </div>
@@ -435,28 +450,11 @@ function App() {
             <div className="bg-white border-4 border-brand-dark px-4 py-2 rounded-2xl font-bold text-brand-dark shadow-brutal-sm flex items-center gap-3">
                <span className="w-3 h-3 rounded-full bg-brand-success border-2 border-brand-dark"></span>
                {currentUser.username} {currentUser.isGuest && <span className="text-sm text-brand-secondary bg-gray-100 px-2 rounded-lg border-2 border-brand-dark ml-2">Guest</span>}
-               <button onClick={handleLogout} className="ml-2 p-1 hover:bg-red-100 rounded-lg text-red-500 transition-colors" title="Cerrar sesión">
+               <button onClick={handleLogout} className="ml-2 p-1 hover:bg-red-100 rounded-lg text-red-500 transition-colors" title="Sign out">
                  <UserX size={18} />
                </button>
             </div>
           </div>
-
-          {currentUser.stats && (
-            <div className="grid grid-cols-3 gap-4 mb-8">
-              <div className="bg-white border-4 border-brand-dark p-3 rounded-2xl shadow-brutal-sm text-center">
-                <p className="text-[10px] uppercase font-black text-gray-400">Partidas</p>
-                <p className="text-xl font-black text-brand-dark">{currentUser.stats.gamesPlayed || 0}</p>
-              </div>
-              <div className="bg-white border-4 border-brand-dark p-3 rounded-2xl shadow-brutal-sm text-center">
-                <p className="text-[10px] uppercase font-black text-gray-400">Victorias</p>
-                <p className="text-xl font-black text-brand-primary">{currentUser.stats.gamesWon || 0}</p>
-              </div>
-              <div className="bg-white border-4 border-brand-dark p-3 rounded-2xl shadow-brutal-sm text-center">
-                <p className="text-[10px] uppercase font-black text-gray-400">Récord</p>
-                <p className="text-xl font-black text-brand-secondary">{currentUser.stats.fastestConvergence || '--'}s</p>
-              </div>
-            </div>
-          )}
 
           <div className="bg-white p-8 rounded-[2rem] border-4 border-brand-dark shadow-brutal space-y-8 relative overflow-hidden">
             
@@ -466,12 +464,12 @@ function App() {
               onClick={handleCreateRoom}
               className={`w-full bg-brand-primary text-white text-2xl ${btnClass}`}
             >
-              <Users size={28} /> Crear Sala
+              <Users size={28} /> Create Room
             </button>
 
             <div className="relative flex items-center">
               <div className="flex-grow border-t-4 border-brand-dark border-dotted"></div>
-              <span className="flex-shrink-0 mx-4 font-black uppercase text-brand-dark bg-brand-bg px-4 py-1 rounded-xl border-4 border-brand-dark">Unirse a amigos</span>
+              <span className="flex-shrink-0 mx-4 font-black uppercase text-brand-dark bg-brand-bg px-4 py-1 rounded-xl border-4 border-brand-dark">Join Friends</span>
               <div className="flex-grow border-t-4 border-brand-dark border-dotted"></div>
             </div>
 
@@ -481,12 +479,11 @@ function App() {
                 value={roomCode}
                 onChange={(e) => setRoomCode(e.target.value)}
                 className={`${inputClass} uppercase text-center text-3xl tracking-widest min-w-0 flex-1`}
-                placeholder="CÓDIGO"
+                placeholder="CODE"
                 maxLength={5}
               />
               <button 
                 type="submit"
-                onClick={handleJoinRoom}
                 className={`bg-brand-accent text-brand-dark px-6 shrink-0 ${btnClass}`}
               >
                 <Play fill="currentColor" size={28} />
@@ -507,10 +504,10 @@ function App() {
           
           <header className="flex flex-col sm:flex-row justify-between items-center mb-8 gap-4 sm:gap-6 bg-white p-4 sm:p-6 rounded-3xl border-4 border-brand-dark shadow-brutal">
             <button onClick={handleLeaveRoom} className={`bg-white text-brand-dark px-4 py-2 ${btnClass} text-sm`}>
-              <ArrowLeft size={20} strokeWidth={3} /> Salir
+              <ArrowLeft size={20} strokeWidth={3} /> Leave
             </button>
             <div className="text-center transform rotate-1">
-              <p className="text-sm font-black uppercase mb-1 bg-brand-secondary text-white px-3 rounded-xl border-2 border-brand-dark inline-block shadow-brutal-sm">Pasa este código</p>
+              <p className="text-sm font-black uppercase mb-1 bg-brand-secondary text-white px-3 rounded-xl border-2 border-brand-dark inline-block shadow-brutal-sm">Share this code</p>
               <div className="flex items-center gap-2 justify-center">
                 <div className="text-4xl sm:text-5xl font-mono font-black tracking-widest text-brand-dark">
                   {currentRoom}
@@ -520,19 +517,19 @@ function App() {
                   whileTap={{ scale: 0.9 }}
                   onClick={handleCopyCode}
                   className="p-2 bg-gray-100 border-2 border-brand-dark rounded-xl hover:bg-brand-accent/30 transition-colors"
-                  title="Copiar código"
+                  title="Copy code"
                 >
                   {copied ? <CheckCircle2 size={20} className="text-brand-success" strokeWidth={3} /> : <Clipboard size={20} className="text-brand-dark" strokeWidth={3} />}
                 </motion.button>
               </div>
-              {copied && <span className="text-xs font-bold text-brand-success">¡Copiado!</span>}
+              {copied && <span className="text-xs font-bold text-brand-success">Copied!</span>}
             </div>
             <div className="w-[110px] hidden sm:block"></div>
           </header>
 
           <div className="flex-1 flex flex-col">
             <div className="flex justify-between items-end mb-6 px-2">
-              <h3 className="text-2xl sm:text-3xl font-black text-brand-dark">Jugadores <span className="text-gray-400">({players.length}/8)</span></h3>
+              <h3 className="text-2xl sm:text-3xl font-black text-brand-dark">Players <span className="text-gray-400">({players.length}/8)</span></h3>
             </div>
             
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 sm:gap-6 mb-auto">
@@ -545,11 +542,11 @@ function App() {
                   >
                     {p.isHost && (
                       <div className="absolute -top-4 bg-brand-accent text-brand-dark border-4 border-brand-dark text-xs font-black uppercase px-4 py-1 rounded-full shadow-brutal-sm transform -rotate-6">
-                        Líder
+                        Host
                       </div>
                     )}
                     {amIHost && !p.isHost && (
-                      <button onClick={() => handleKickPlayer(p.id)} className="absolute top-2 right-2 text-white bg-red-500 border-4 border-brand-dark p-1 rounded-xl shadow-brutal-hover opacity-0 group-hover:opacity-100 hover:translate-y-[2px] hover:shadow-none transition-all" title="Expulsar">
+                      <button onClick={() => handleKickPlayer(p.id)} className="absolute top-2 right-2 text-white bg-red-500 border-4 border-brand-dark p-1 rounded-xl shadow-brutal-hover opacity-0 group-hover:opacity-100 hover:translate-y-[2px] hover:shadow-none transition-all" title="Kick">
                         <UserX size={20} strokeWidth={3} />
                       </button>
                     )}
@@ -557,7 +554,7 @@ function App() {
                       {p.username.charAt(0).toUpperCase()}
                     </div>
                     <p className="font-black text-lg sm:text-xl text-brand-dark truncate w-full text-center">{p.username}</p>
-                    {p.id === socket.id && <p className="text-sm font-bold text-brand-secondary mt-1">Eres tú</p>}
+                    {p.id === socket.id && <p className="text-sm font-bold text-brand-secondary mt-1">You</p>}
                   </motion.div>
                 ))}
               </AnimatePresence>
@@ -565,24 +562,34 @@ function App() {
               {[...Array(Math.max(0, 8 - players.length))].map((_, i) => (
                 <div key={`e-${i}`} className="bg-transparent border-4 border-brand-dark border-dashed p-4 sm:p-6 rounded-3xl flex flex-col items-center justify-center opacity-40">
                   <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-full flex items-center justify-center text-2xl sm:text-4xl font-black mb-2 sm:mb-4 bg-gray-200 border-4 border-gray-400 text-gray-400">?</div>
-                  <p className="font-black text-gray-400">Libre</p>
+                  <p className="font-black text-gray-400">Empty</p>
                 </div>
               ))}
             </div>
 
-            <div className="mt-8 sm:mt-12 flex justify-center pb-8">
+            <div className="mt-8 sm:mt-12 flex flex-col sm:flex-row justify-center items-center gap-4 pb-8">
               {amIHost ? (
-                <button 
-                  onClick={handleStartGame}
-                  disabled={players.length < 2}
-                  className={`px-8 sm:px-12 py-4 sm:py-6 text-2xl sm:text-3xl ${btnClass} ${players.length >= 2 ? 'bg-brand-success text-white hover:bg-emerald-400' : 'bg-gray-200 text-gray-400 border-gray-400 shadow-none hover:translate-y-0 cursor-not-allowed'}`}
-                >
-                  <Play fill="currentColor" size={32} />
-                  {players.length >= 2 ? '¡EMPEZAR!' : 'Falta gente...'}
-                </button>
+                <>
+                  {players.length < 2 && (
+                    <button
+                      onClick={handleAddBot}
+                      className={`px-6 py-4 text-lg bg-brand-accent text-brand-dark ${btnClass}`}
+                    >
+                      <UserPlus size={24} /> Add Demo Bot
+                    </button>
+                  )}
+                  <button 
+                    onClick={handleStartGame}
+                    disabled={players.length < 2}
+                    className={`px-8 sm:px-12 py-4 sm:py-6 text-2xl sm:text-3xl ${btnClass} ${players.length >= 2 ? 'bg-brand-success text-white hover:bg-emerald-400' : 'bg-gray-200 text-gray-400 border-gray-400 shadow-none hover:translate-y-0 cursor-not-allowed'}`}
+                  >
+                    <Play fill="currentColor" size={32} />
+                    {players.length >= 2 ? 'START!' : 'Waiting for players...'}
+                  </button>
+                </>
               ) : (
                 <div className="bg-white border-4 border-brand-dark shadow-brutal px-6 sm:px-8 py-4 sm:py-5 rounded-3xl flex items-center gap-4 text-brand-dark font-black text-lg sm:text-xl">
-                  <RefreshCw className="animate-spin text-brand-primary" size={28} /> Esperando al líder...
+                  <RefreshCw className="animate-spin text-brand-primary" size={28} /> Waiting for host...
                 </div>
               )}
             </div>
@@ -615,45 +622,45 @@ function App() {
               transition={{ type: "spring", stiffness: 300, damping: 12 }}
               className="absolute inset-0 flex items-center justify-center pointer-events-none z-20"
             >
-              <span className="text-[40vw] sm:text-[50vw] font-black text-brand-secondary drop-shadow-[15px_15px_0px_rgba(15,23,42,1)]" style={{WebkitTextStroke: '10px #0F172A'}}>{countdown > 0 ? countdown : '¡YA!'}</span>
+              <span className="text-[40vw] sm:text-[50vw] font-black text-brand-secondary drop-shadow-[15px_15px_0px_rgba(15,23,42,1)]" style={{WebkitTextStroke: '10px #0F172A'}}>{countdown > 0 ? countdown : 'GO!'}</span>
             </motion.div>
           )}
         </AnimatePresence>
 
         <div className="max-w-5xl w-full mx-auto flex flex-col h-full relative z-10 flex-1">
-          {/* Header con ronda, timer y código de sala */}
+          {/* Header with round, timer and room code */}
           <header className="flex flex-col sm:flex-row justify-between items-center bg-white border-4 border-brand-dark shadow-brutal p-4 rounded-3xl mb-4 gap-3">
              <div className="flex items-center gap-3">
                <div className="px-4 py-2 bg-brand-accent rounded-xl border-4 border-brand-dark font-mono font-black text-brand-dark text-sm">
-                 SALA: {currentRoom}
+                 ROOM: {currentRoom}
                </div>
                <motion.button 
                  whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }}
                  onClick={handleCopyCode}
                  className="p-2 bg-gray-100 border-2 border-brand-dark rounded-lg"
-                 title="Copiar código"
+                 title="Copy code"
                >
                  {copied ? <CheckCircle2 size={16} className="text-brand-success" /> : <Clipboard size={16} className="text-brand-dark" />}
                </motion.button>
              </div>
              
-             {/* Indicador de Ronda */}
+             {/* Round indicator */}
              <div className="font-black text-lg sm:text-2xl uppercase tracking-wider text-brand-dark bg-gray-100 px-4 sm:px-6 py-2 rounded-xl border-4 border-brand-dark shadow-brutal-sm flex items-center gap-2">
                <Clock size={20} strokeWidth={3} />
-               Ronda {currentRound}
+               Round {currentRound}
              </div>
 
              <div className="flex items-center gap-3">
                <div className="font-black text-xl sm:text-2xl text-brand-dark hidden sm:block">
-                 {isWriting ? '🤔 Escribe' : isReveal ? '✨ Revelación' : '⏳ Preparados'}
+                 {isWriting ? '🤔 Write' : isReveal ? '✨ Reveal' : '⏳ Get Ready'}
                </div>
                <button onClick={handleLeaveRoom} className={`bg-red-500 text-white px-4 py-2 text-sm ${btnClass}`}>
-                 Huir
+                 Leave
                </button>
              </div>
           </header>
 
-          {/* Barra de tiempo visual - solo visible durante la escritura */}
+          {/* Visual timer bar - only visible while writing */}
           {isWriting && (
             <motion.div 
               initial={{ opacity: 0, y: -10 }}
@@ -663,7 +670,7 @@ function App() {
               <div className="bg-white border-4 border-brand-dark rounded-2xl p-3 shadow-brutal-sm">
                 <div className="flex justify-between items-center mb-2">
                   <span className="font-black text-sm text-brand-dark flex items-center gap-1">
-                    <Clock size={14} strokeWidth={3} /> Tiempo
+                    <Clock size={14} strokeWidth={3} /> Time
                   </span>
                   <span className={`font-mono font-black text-2xl ${writeTimeLeft <= 5 ? 'text-red-500 animate-pulse' : writeTimeLeft <= 10 ? 'text-brand-accent' : 'text-brand-dark'}`}>
                     {writeTimeLeft}s
@@ -681,7 +688,7 @@ function App() {
             </motion.div>
           )}
 
-          {/* Aviso de "casi acierto" */}
+          {/* Close match alert */}
           <AnimatePresence>
             {isReveal && closeMatch && (
               <motion.div 
@@ -691,7 +698,7 @@ function App() {
                 className="mb-4 bg-brand-accent border-4 border-brand-dark rounded-2xl p-4 shadow-brutal-sm flex items-center justify-center gap-3"
               >
                 <Flame size={28} className="text-red-500" strokeWidth={3} />
-                <span className="font-black text-xl text-brand-dark">🔥 ¡Estuvisteis MUY cerca! ¡Seguid así!</span>
+                <span className="font-black text-xl text-brand-dark">🔥 SO CLOSE! Keep going!</span>
                 <Flame size={28} className="text-red-500" strokeWidth={3} />
               </motion.div>
             )}
@@ -722,7 +729,7 @@ function App() {
                     </div>
                     
                     <div className="flex-1 min-w-0">
-                      <p className="text-base sm:text-lg font-black text-brand-dark mb-2">{p.username} {p.id === socket.id && <span className="text-brand-primary">(Tú)</span>}</p>
+                      <p className="text-base sm:text-lg font-black text-brand-dark mb-2">{p.username} {p.id === socket.id && <span className="text-brand-primary">(You)</span>}</p>
                       <div className="bg-gray-100 border-4 border-brand-dark shadow-brutal-sm min-h-[50px] sm:min-h-[70px] rounded-2xl flex items-center px-3 sm:px-5 py-2 sm:py-3">
                         {showWord ? (
                            <motion.div 
@@ -741,18 +748,18 @@ function App() {
                              transition={{ type: "spring", stiffness: 400, damping: 10 }}
                              className="text-brand-success font-black text-lg sm:text-xl flex items-center gap-2"
                            >
-                             ¡LISTO! <CheckCircle2 strokeWidth={3}/>
+                             READY! <CheckCircle2 strokeWidth={3}/>
                            </motion.span>
                         ) : (
                            <div className="flex w-full justify-center"><div className="dot-flashing"></div></div>
                         )}
                       </div>
                       
-                      {/* Historial de rondas previas (lateral, sutil) */}
+                      {/* Previous rounds history */}
                       {p.previousWords && p.previousWords.length > 0 && (
                         <div className="mt-2 flex gap-1.5 flex-wrap">
                           {p.previousWords.map((pw, i) => (
-                            <span key={i} className="text-[10px] sm:text-xs font-bold bg-gray-200 text-gray-500 border-2 border-gray-300 px-2 py-0.5 rounded-lg" title={`Ronda ${i + 1}`}>
+                            <span key={i} className="text-[10px] sm:text-xs font-bold bg-gray-200 text-gray-500 border-2 border-gray-300 px-2 py-0.5 rounded-lg" title={`Round ${i + 1}`}>
                               R{i + 1}: {pw}
                             </span>
                           ))}
@@ -772,7 +779,7 @@ function App() {
                 value={myWordInput}
                 onChange={(e) => setMyWordInput(e.target.value)}
                 disabled={amIReady || !isWriting}
-                placeholder={amIReady ? "Esperando al resto..." : "Escribe tu idea secreta..."}
+                placeholder={amIReady ? "Waiting for others..." : "Type your secret word..."}
                 className={inputClass + " text-xl sm:text-2xl py-4 sm:py-6"}
                 autoFocus autoComplete="off"
               />
@@ -790,7 +797,7 @@ function App() {
     );
   }
 
-  // --- VISTA 4: Victoria ---
+  // --- VIEW 4: Victory ---
   if (gameState === 'finished') {
     return (
       <div className={`min-h-screen flex items-center justify-center p-4 relative ${rawBgColorClass}`}>
@@ -803,9 +810,9 @@ function App() {
             <Trophy size={80} className="text-brand-dark sm:w-[100px] sm:h-[100px]" strokeWidth={2.5} />
           </motion.div>
           
-          <h1 className="text-5xl sm:text-7xl font-black text-brand-dark mb-4 transform -rotate-2" style={{WebkitTextStroke: '2px white'}}>¡ENLACE MENTAL!</h1>
+          <h1 className="text-5xl sm:text-7xl font-black text-brand-dark mb-4 transform -rotate-2" style={{WebkitTextStroke: '2px white'}}>MIND LINK!</h1>
           
-          <p className="text-lg font-black text-brand-dark/60 mb-6">Conseguido en {totalRounds} {totalRounds === 1 ? 'ronda' : 'rondas'}</p>
+          <p className="text-lg font-black text-brand-dark/60 mb-6">Matched in {totalRounds} {totalRounds === 1 ? 'round' : 'rounds'}</p>
           
           <motion.div 
              initial={{ y: 50, scale: 0.8 }} animate={{ y: 0, scale: 1 }} transition={{ delay: 0.5, type: "spring" }}
@@ -819,7 +826,7 @@ function App() {
               onClick={handleLeaveRoom}
               className={`px-8 sm:px-10 py-4 sm:py-6 bg-white text-brand-dark text-lg sm:text-xl ${btnClass}`}
             >
-              Volver al Lobby
+              Back to Lobby
             </button>
             {amIHost && (
               <button 
@@ -827,7 +834,7 @@ function App() {
                 className={`px-8 sm:px-10 py-4 sm:py-6 bg-brand-primary text-white text-xl sm:text-2xl ${btnClass}`}
               >
                 <RefreshCw size={28} strokeWidth={3} />
-                Otra Partida
+                Play Again
               </button>
             )}
           </div>

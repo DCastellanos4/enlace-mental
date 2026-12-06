@@ -39,17 +39,6 @@ const db = new sqlite3.Database(dbPath, (err) => {
         password TEXT,
         is_guest INTEGER DEFAULT 0
       )`);
-
-      // Tabla de amigos: implementa una relación muchos-a-muchos entre usuarios.
-      // La clave primaria compuesta (user_id, friend_id) impide duplicados de forma
-      // nativa a nivel de base de datos, sin necesidad de lógica extra en el código.
-      db.run(`CREATE TABLE IF NOT EXISTS friends (
-        user_id INTEGER,
-        friend_id INTEGER,
-        PRIMARY KEY (user_id, friend_id),
-        FOREIGN KEY(user_id) REFERENCES users(id),
-        FOREIGN KEY(friend_id) REFERENCES users(id)
-      )`);
     });
   }
 });

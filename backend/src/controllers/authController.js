@@ -20,9 +20,7 @@ const db = require('../db/database');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 
-// En producción esto debería venir de una variable de entorno, pero para
-// el MVP del TFG lo dejamos aquí para simplificar la demostración.
-const JWT_SECRET = 'enlace_mental_super_secret_tfg';
+const JWT_SECRET = process.env.JWT_SECRET || 'dev_secret_local';
 
 // ---------------------------------------------------------------------------
 // Registro de usuario nuevo
@@ -32,7 +30,7 @@ exports.register = async (req, res) => {
 
   // Validación básica en el servidor: aunque el frontend ya valida, nunca
   // hay que fiarse solo del cliente. Esta es la barrera definitiva.
-  if (!username || !password) return res.status(400).json({ error: 'Faltan datos' });
+  if (!username || !password) return res.status(400).json({ error: 'Missing username or password' });
 
   try {
     // Hasheamos la contraseña antes de persistirla. El número 10 indica
@@ -44,8 +42,8 @@ exports.register = async (req, res) => {
       if (err) {
         // Si el error es de unicidad, el usuario ya existe. Devolvemos un
         // mensaje claro sin filtrar detalles internos de la BD.
-        if (err.message.includes('UNIQUE')) return res.status(400).json({ error: 'El usuario ya existe' });
-        return res.status(500).json({ error: 'Error interno del servidor' });
+        if (err.message.includes('UNIQUE')) return res.status(400).json({ error: 'Username already exists' });
+        return res.status(500).json({ error: 'Internal server error' });
       }
 
       // Una vez creado el usuario, generamos su JWT para que no tenga que
@@ -54,7 +52,7 @@ exports.register = async (req, res) => {
       res.json({ token, user: { id: this.lastID, username, isGuest: false } });
     });
   } catch (error) {
-    res.status(500).json({ error: 'Error encriptando la contraseña' });
+    res.status(500).json({ error: 'Error hashing password' });
   }
 };
 
@@ -67,17 +65,17 @@ exports.login = (req, res) => {
   // Buscamos solo usuarios no-invitados para evitar colisiones de nombres
   // entre cuentas reales y cuentas temporales de invitado.
   db.get(`SELECT * FROM users WHERE username = ? AND is_guest = 0`, [username], async (err, user) => {
-    if (err) return res.status(500).json({ error: 'Error del servidor' });
+    if (err) return res.status(500).json({ error: 'Server error' });
 
     // Devolvemos el mismo mensaje tanto si el usuario no existe como si la
     // contraseña es incorrecta. Esto evita el "user enumeration attack",
     // donde un atacante podría deducir qué usuarios existen en el sistema.
-    if (!user) return res.status(401).json({ error: 'Credenciales inválidas' });
+    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
 
     // bcrypt.compare hace la comparación de forma segura en tiempo constante,
     // previniendo ataques de temporización.
     const isMatch = await bcrypt.compare(password, user.password);
-    if (!isMatch) return res.status(401).json({ error: 'Credenciales inválidas' });
+    if (!isMatch) return res.status(401).json({ error: 'Invalid credentials' });
 
     const token = jwt.sign({ id: user.id, username: user.username, is_guest: 0 }, JWT_SECRET);
     res.json({ token, user: { id: user.id, username: user.username, isGuest: false } });
@@ -89,18 +87,19 @@ exports.login = (req, res) => {
 // ---------------------------------------------------------------------------
 exports.guestLogin = (req, res) => {
   const { username } = req.body;
-  if (!username) return res.status(400).json({ error: 'Falta el nombre' });
+  if (!username) return res.status(400).json({ error: 'Missing username' });
 
-  // Añadimos el sufijo "_Invitado" para evitar que un invitado pueda suplantar
+  // Añadimos el sufijo "_Guest" para evitar que un invitado pueda suplantar
   // a un usuario registrado usando su mismo nombre de usuario.
-  const guestName = `${username}_Invitado`;
+  const guestName = `${username}_Guest`;
 
   // INSERT OR IGNORE: si ya existe un invitado con ese nombre (por una sesión
   // anterior), simplemente lo recuperamos. Para el MVP esto es suficiente;
   // en producción se generaría un ID único por sesión.
   db.run(`INSERT OR IGNORE INTO users (username, password, is_guest) VALUES (?, ?, 1)`, [guestName, ''], function(err) {
+    if (err) return res.status(500).json({ error: 'Error creating guest' });
     db.get(`SELECT * FROM users WHERE username = ?`, [guestName], (err, user) => {
-        if (err || !user) return res.status(500).json({ error: 'Error creando invitado' });
+        if (err || !user) return res.status(500).json({ error: 'Error creating guest' });
         const token = jwt.sign({ id: user.id, username: user.username, is_guest: 1 }, JWT_SECRET);
         res.json({ token, user: { id: user.id, username: user.username, isGuest: true } });
     });

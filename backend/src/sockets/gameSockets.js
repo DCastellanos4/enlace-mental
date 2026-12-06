@@ -55,6 +55,7 @@ function levenshtein(a, b) {
 // 30 segundos es el tiempo que demostraron ser suficiente en las pruebas con usuarios:
 // demasiado poco genera estrés, demasiado aburre. Se puede ajustar fácilmente desde aquí.
 const WRITE_TIME = 30;
+const BOT_WORDS = ['ocean', 'coffee', 'music', 'pizza', 'sunset', 'dream', 'forest', 'rocket', 'cat', 'star'];
 
 module.exports = function setupSockets(io) {
   // rooms actúa como nuestra "base de datos en RAM" para las partidas activas.
@@ -63,6 +64,26 @@ module.exports = function setupSockets(io) {
   // Al ser volátil, si el servidor se reinicia las partidas en curso se pierden,
   // lo cual es aceptable para este tipo de juego de sesión corta.
   const rooms = {};
+
+  const clearRoomTimers = (room) => {
+    if (!room) return;
+    if (room.writeTimer) {
+      clearInterval(room.writeTimer);
+      room.writeTimer = null;
+    }
+    if (room.countdownTimer) {
+      clearInterval(room.countdownTimer);
+      room.countdownTimer = null;
+    }
+    if (room.nextPhaseTimeout) {
+      clearTimeout(room.nextPhaseTimeout);
+      room.nextPhaseTimeout = null;
+    }
+    if (room.botTimer) {
+      clearTimeout(room.botTimer);
+      room.botTimer = null;
+    }
+  };
 
   // Función auxiliar reutilizada tanto cuando el jugador se va voluntariamente
   // como cuando se desconecta de forma abrupta (cierre de pestaña, etc.).
@@ -76,16 +97,15 @@ module.exports = function setupSockets(io) {
         const player = room.players[playerIndex];
         room.players.splice(playerIndex, 1);
 
-        console.log(`👤 ${player.username} abandonó la sala ${roomCode}`);
+        console.log(`👤 ${player.username} left room ${roomCode}`);
 
-        if (room.players.length === 0) {
-          // Si no queda nadie, liberamos la sala y cancelamos cualquier timer
-          // pendiente para evitar fugas de memoria (setInterval sin clearInterval).
-          if (room.writeTimer) clearInterval(room.writeTimer);
+        if (room.players.length === 0 || room.players.every(p => p.isBot)) {
+          clearRoomTimers(room);
           delete rooms[roomCode];
         } else {
           if (player.isHost) {
-            room.players[0].isHost = true;
+            const nextHuman = room.players.find(p => !p.isBot) || room.players[0];
+            nextHuman.isHost = true;
           }
           io.to(roomCode).emit('roomUpdated', room.players);
         }
@@ -104,6 +124,59 @@ module.exports = function setupSockets(io) {
     }));
   };
 
+  const startCountdown = (roomCode) => {
+    const room = rooms[roomCode];
+    if (!room) return;
+
+    if (room.countdownTimer) clearInterval(room.countdownTimer);
+    room.phase = 'countdown';
+    io.to(roomCode).emit('gameStateUpdated', { players: getClientPlayers(room), phase: room.phase, round: room.round });
+
+    let count = 3;
+    io.to(roomCode).emit('countdownTimer', count);
+    count--;
+
+    room.countdownTimer = setInterval(() => {
+      if (!rooms[roomCode]) {
+        clearInterval(room.countdownTimer);
+        return;
+      }
+      io.to(roomCode).emit('countdownTimer', count);
+      count--;
+
+      if (count < 0) {
+        clearInterval(room.countdownTimer);
+        room.countdownTimer = null;
+        revealWordsAndCheckWin(roomCode);
+      }
+    }, 1000);
+  };
+
+  const scheduleBotWords = (roomCode) => {
+    const room = rooms[roomCode];
+    if (!room || !room.players.some(p => p.isBot)) return;
+
+    room.botTimer = setTimeout(() => {
+      const currentRoom = rooms[roomCode];
+      if (!currentRoom || currentRoom.status !== 'playing' || currentRoom.phase !== 'writing') return;
+
+      const humanLastWords = currentRoom.players
+        .filter(p => !p.isBot && p.previousWords.length > 0)
+        .map(p => p.previousWords[p.previousWords.length - 1]);
+
+      currentRoom.players.forEach(p => {
+        if (p.isBot && !p.currentWord) {
+          // On round > 1, 50% chance the bot converges on a human's previous word so solo demo players can win.
+          const pickFromHuman = humanLastWords.length > 0 && Math.random() < 0.5;
+          p.currentWord = pickFromHuman
+            ? humanLastWords[Math.floor(Math.random() * humanLastWords.length)]
+            : BOT_WORDS[Math.floor(Math.random() * BOT_WORDS.length)];
+        }
+      });
+      checkRoundCompletion(roomCode);
+    }, 2000);
+  };
+
   // Gestiona el temporizador de escritura. Emite un tick por segundo al cliente
   // para que pueda mostrar la cuenta atrás en tiempo real. Si el tiempo se agota
   // antes de que todos hayan enviado su palabra, los rezagados reciben '...'
@@ -112,8 +185,10 @@ module.exports = function setupSockets(io) {
     const room = rooms[roomCode];
     if (!room) return;
 
+    if (room.writeTimer) clearInterval(room.writeTimer);
     room.writeTimeLeft = WRITE_TIME;
     io.to(roomCode).emit('writeTimer', room.writeTimeLeft);
+    scheduleBotWords(roomCode);
 
     room.writeTimer = setInterval(() => {
       room.writeTimeLeft--;
@@ -130,23 +205,7 @@ module.exports = function setupSockets(io) {
           }
         });
 
-        // Forzar transición a cuenta atrás
-        room.phase = 'countdown';
-        io.to(roomCode).emit('gameStateUpdated', { players: getClientPlayers(room), phase: room.phase, round: room.round });
-
-        let count = 3;
-        io.to(roomCode).emit('countdownTimer', count);
-        count--;
-
-        const interval = setInterval(() => {
-          io.to(roomCode).emit('countdownTimer', count);
-          count--;
-
-          if (count < 0) {
-            clearInterval(interval);
-            revealWordsAndCheckWin(roomCode);
-          }
-        }, 1000);
+        startCountdown(roomCode);
       }
     }, 1000);
   };
@@ -162,28 +221,11 @@ module.exports = function setupSockets(io) {
     const allReady = room.players.every(p => p.currentWord && p.currentWord.trim() !== '');
 
     if (allReady && room.phase === 'writing') {
-      // Limpiar el timer de escritura ya que todos terminaron antes
       if (room.writeTimer) {
         clearInterval(room.writeTimer);
         room.writeTimer = null;
       }
-
-      room.phase = 'countdown';
-      io.to(roomCode).emit('gameStateUpdated', { players: getClientPlayers(room), phase: room.phase, round: room.round });
-
-      let count = 3;
-      io.to(roomCode).emit('countdownTimer', count);
-      count--;
-
-      const interval = setInterval(() => {
-        io.to(roomCode).emit('countdownTimer', count);
-        count--;
-
-        if (count < 0) {
-          clearInterval(interval);
-          revealWordsAndCheckWin(roomCode);
-        }
-      }, 1000);
+      startCountdown(roomCode);
     } else {
       io.to(roomCode).emit('gameStateUpdated', { players: getClientPlayers(room), phase: room.phase, round: room.round });
     }
@@ -194,7 +236,7 @@ module.exports = function setupSockets(io) {
   // Esta es la función más crítica del juego desde el punto de vista lógico.
   const revealWordsAndCheckWin = (roomCode) => {
     const room = rooms[roomCode];
-    if (!room) return;
+    if (!room || room.players.length === 0) return;
 
     room.phase = 'reveal';
 
@@ -231,7 +273,8 @@ module.exports = function setupSockets(io) {
 
     if (allMatch) {
       room.status = 'finished';
-      setTimeout(() => {
+      room.nextPhaseTimeout = setTimeout(() => {
+        if (!rooms[roomCode]) return;
         io.to(roomCode).emit('gameWon', { winningWord: firstWord, players: room.players, rounds: room.round });
       }, 2000);
     } else {
@@ -240,7 +283,8 @@ module.exports = function setupSockets(io) {
         p.currentWord = '';
       });
 
-      setTimeout(() => {
+      room.nextPhaseTimeout = setTimeout(() => {
+        if (!rooms[roomCode] || rooms[roomCode].players.length < 2) return;
         room.round++;
         room.phase = 'writing';
         io.to(roomCode).emit('gameStateUpdated', { players: getClientPlayers(room), phase: room.phase, round: room.round });
@@ -255,10 +299,10 @@ module.exports = function setupSockets(io) {
   // el cliente reciba confirmación de éxito o error de forma síncrona.
   io.on('connection', (socket) => {
     socket.on('createRoom', ({ username }, callback) => {
-      // Generamos un código alfanumérico de 5 caracteres para la sala.
-      // Con base 36 y 5 dígitos tenemos 36^5 = ~60 millones de combinaciones,
-      // más que suficiente para partidas simultáneas en un entorno académico.
-      const roomCode = Math.random().toString(36).substring(2, 7).toUpperCase();
+      let roomCode;
+      do {
+        roomCode = Math.random().toString(36).substring(2, 7).toUpperCase();
+      } while (rooms[roomCode]);
 
       rooms[roomCode] = {
         status: 'waiting',
@@ -274,9 +318,9 @@ module.exports = function setupSockets(io) {
 
     socket.on('joinRoom', ({ roomCode, username }, callback) => {
       const room = rooms[roomCode];
-      if (!room) return callback({ success: false, message: 'La sala no existe' });
-      if (room.players.length >= 8) return callback({ success: false, message: 'La sala está llena' });
-      if (room.status !== 'waiting') return callback({ success: false, message: 'La partida ya ha comenzado' });
+      if (!room) return callback({ success: false, message: 'Room does not exist' });
+      if (room.players.length >= 8) return callback({ success: false, message: 'Room is full' });
+      if (room.status !== 'waiting') return callback({ success: false, message: 'Game has already started' });
 
       room.players.push({ id: socket.id, username, isHost: false, currentWord: '', previousWords: [] });
       socket.join(roomCode);
@@ -284,6 +328,30 @@ module.exports = function setupSockets(io) {
 
       io.to(roomCode).emit('roomUpdated', room.players);
       callback({ success: true });
+    });
+
+    socket.on('addBot', ({ roomCode }, callback) => {
+      const room = rooms[roomCode];
+      if (!room || room.status !== 'waiting' || room.players.length >= 8) {
+        if (callback) callback({ success: false });
+        return;
+      }
+      const host = room.players.find(p => p.id === socket.id);
+      if (!host || !host.isHost) {
+        if (callback) callback({ success: false });
+        return;
+      }
+
+      room.players.push({
+        id: `bot-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        username: 'MindBot 🤖',
+        isHost: false,
+        isBot: true,
+        currentWord: '',
+        previousWords: []
+      });
+      io.to(roomCode).emit('roomUpdated', room.players);
+      if (callback) callback({ success: true });
     });
 
     socket.on('leaveRoom', ({ roomCode }, callback) => {
@@ -319,6 +387,7 @@ module.exports = function setupSockets(io) {
       const player = room.players.find(p => p.id === socket.id);
       if (!player || !player.isHost) return callback({ success: false });
 
+      clearRoomTimers(room);
       room.status = 'playing';
       room.phase = 'writing';
       room.round = 1;
@@ -335,10 +404,11 @@ module.exports = function setupSockets(io) {
     socket.on('submitWord', ({ roomCode, word }, callback) => {
       const room = rooms[roomCode];
       if (!room || room.status !== 'playing' || room.phase !== 'writing') return;
+      if (typeof word !== 'string' || !word.trim() || word.length > 50) return;
 
       const player = room.players.find(p => p.id === socket.id);
       if (player) {
-        player.currentWord = word;
+        player.currentWord = word.trim();
         checkRoundCompletion(roomCode);
         if (callback) callback({ success: true });
       }
@@ -350,10 +420,7 @@ module.exports = function setupSockets(io) {
       const player = room.players.find(p => p.id === socket.id);
       if (!player || !player.isHost) return;
 
-      if (room.writeTimer) {
-        clearInterval(room.writeTimer);
-        room.writeTimer = null;
-      }
+      clearRoomTimers(room);
 
       room.status = 'waiting';
       room.phase = 'lobby';

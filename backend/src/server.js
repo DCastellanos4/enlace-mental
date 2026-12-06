@@ -20,9 +20,11 @@ const authRoutes = require('./routes/authRoutes');
 
 const app = express();
 
+const corsOrigin = process.env.CORS_ORIGIN || 'http://localhost:5173';
+
 // Permitimos peticiones cross-origin para que el frontend (Vite/Nginx) pueda
 // comunicarse con este servidor sin que el navegador las bloquee.
-app.use(cors());
+app.use(cors({ origin: corsOrigin }));
 
 // Necesitamos parsear el cuerpo de las peticiones como JSON para que los
 // controladores reciban objetos JS en lugar de texto plano.
@@ -40,7 +42,7 @@ app.use('/api/auth', authRoutes);
 // Endpoint de salud para comprobar que el servidor responde. Útil en Docker
 // para que el healthcheck del contenedor sepa si el servicio está listo.
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'Servidor Enlace Mental funcionando' });
+  res.json({ status: 'ok', message: 'Enlace Mental server running' });
 });
 
 // Creamos el servidor HTTP de Node de forma explícita en lugar de usar
@@ -53,7 +55,7 @@ const server = http.createServer(app);
 // lee desde la variable de entorno CORS_ORIGIN.
 const io = new Server(server, {
   cors: {
-    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    origin: corsOrigin,
     methods: ['GET', 'POST'],
   },
 });

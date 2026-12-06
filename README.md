@@ -6,53 +6,50 @@
 ![Tailwind](https://img.shields.io/badge/Tailwind-4-06B6D4?logo=tailwindcss&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)
 
-¿Alguna vez habéis pensado exactamente lo mismo que otra persona? Pues de eso va **Enlace Mental**.
+A real-time multiplayer word-convergence game. Players enter a shared room and have 30 seconds to type a secret word—no hints, no chat. Words are revealed simultaneously: if everyone matches, you win; if not, you see what others wrote and try to converge in the next round.
 
-Es un juego multijugador en el que tú y tus amigos escribís una palabra al mismo tiempo, sin hablar, sin pistas, solo pura telepatía. Si coincidís, habéis ganado. Si no... pues otra ronda, que algo habréis aprendido del otro.
+- **Documentation (GitHub Pages):** [dcastellanos4.github.io/enlace-mental](https://dcastellanos4.github.io/enlace-mental/)
+- **Live Demo:** *(Add your Vercel URL here after deploying)*
 
-> Proyecto desarrollado como TFG del ciclo de DAW.
-
----
-
-## ¿Cómo funciona?
-
-1. Alguien crea una sala y comparte el código con sus amigos
-2. El líder le da a **¡EMPEZAR!**
-3. Tenéis 30 segundos para escribir una palabra (la que sea, sin trampa)
-4. Se revelan todas a la vez
-5. ¿Coincidís? → 🎉 Confetti y victoria
-6. ¿No? → Se ve lo que ha puesto cada uno y se intenta otra vez
-
-Lo divertido es ver cómo poco a poco os vais acercando. El juego incluso te avisa cuando estáis *casi* pensando lo mismo (gracias al algoritmo de Levenshtein, que suena muy serio pero básicamente cuenta cuántas letras de diferencia hay entre dos palabras).
+> Built as a DAW (Web Application Development) Capstone Project.
 
 ---
 
-## Stack
+## How It Works
 
-No me he complicado la vida más de lo necesario:
-
-- **Frontend** → React 19 con Vite. Tailwind CSS v4 para los estilos y Framer Motion para que todo rebote y se mueva bonito.
-- **Backend** → Node.js con Express y Socket.io. Toda la partida va por WebSockets, nada de polling.
-- **BBDD** → SQLite. Simple, sin configurar servidores de base de datos. Se crea sola al arrancar.
-- **Auth** → JWT + bcrypt. Login, registro y modo invitado para los vagos.
+1. Sign in, register, or jump straight in with **Guest** mode.
+2. Create a room and share the 5-character code—or click **Add Demo Bot** to test solo.
+3. The host clicks **START!**.
+4. Everyone has **30 seconds** to submit a word.
+5. **3-2-1 Reveal:**
+   - **Exact match** (case- & accent-insensitive) → Confetti & Victory!
+   - **Close match** (average Levenshtein distance ≤ 2) → *"SO CLOSE!"* alert.
+   - **No match** → Previous words stay visible so players can converge next round.
 
 ---
 
-## Arrancarlo
+## Tech Stack
 
-### Con Docker (lo fácil)
+- **Frontend:** React 19, Vite, Tailwind CSS v4, Framer Motion, Socket.IO Client, Canvas Confetti, Web Audio API (procedural SFX).
+- **Backend:** Node.js, Express 5, Socket.IO 4.8 (in-memory room state + timers), SQLite3, JWT + bcryptjs.
+- **DevOps:** Docker & Docker Compose (Nginx multi-stage build for frontend).
+
+---
+
+## Run Locally
+
+### With Docker
 
 ```bash
-git clone https://github.com/tu-usuario/enlace-mental.git
+git clone https://github.com/DCastellanos4/enlace-mental.git
 cd enlace-mental
 docker compose up --build
 ```
 
-Y listo. Frontend en `http://localhost:8080`, backend en `http://localhost:3001`.
+- Frontend: `http://localhost:8080`
+- Backend: `http://localhost:3001`
 
-### A mano (lo clásico)
-
-Necesitas dos terminales:
+### Without Docker
 
 ```bash
 # Terminal 1 — Backend
@@ -70,65 +67,51 @@ npm install
 npm run dev
 ```
 
-Frontend en `http://localhost:5173`, backend en `http://localhost:3001`.
+- Frontend: `http://localhost:5173`
+- Backend: `http://localhost:3001`
 
 ---
 
-## Estructura del proyecto
+## Environment Variables
 
-```
+### Backend (`backend/.env`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `PORT` | `3001` | HTTP & WebSocket server port |
+| `CORS_ORIGIN` | `http://localhost:5173` | Allowed frontend origin |
+| `JWT_SECRET` | `dev_secret_local` | Secret key for signing JWTs |
+
+### Frontend (`frontend/.env`)
+
+| Variable | Default | Description |
+|---|---|---|
+| `VITE_BACKEND_URL` | `http://localhost:3001` | Backend API & Socket.IO URL |
+
+---
+
+## Project Structure
+
+```text
 enlace-mental/
 ├── backend/
 │   ├── src/
-│   │   ├── db/           # SQLite
-│   │   ├── routes/       # Auth (login, registro, invitado)
-│   │   ├── sockets/      # Toda la lógica del juego en tiempo real
-│   │   └── server.js
+│   │   ├── controllers/   # Auth controller (register, login, guest)
+│   │   ├── db/            # SQLite initialization
+│   │   ├── routes/        # /api/auth routes
+│   │   ├── sockets/       # Real-time rooms, timers, Levenshtein & Demo Bot
+│   │   └── server.js      # Express + Socket.IO entry point
 │   ├── Dockerfile
 │   └── .env.example
 ├── frontend/
 │   ├── src/
-│   │   ├── assets/       # Logo
-│   │   ├── components/   # Logo animado y demás
-│   │   ├── utils/        # Sonidos generados con Web Audio API
-│   │   └── App.jsx       # Aquí está casi todo
+│   │   ├── components/    # Animated Logo
+│   │   ├── utils/         # Web Audio API sound effects
+│   │   └── App.jsx        # SPA views & Socket.IO client
 │   ├── Dockerfile
 │   ├── nginx.conf
 │   └── .env.example
+├── docs/                  # GitHub Pages documentation site
 ├── docker-compose.yml
 └── README.md
 ```
-
----
-
-## Cosas que molan
-
-- ⏱️ **Timer de 30 segundos** con barra que cambia de verde a rojo cuando queda poco
-- 🔥 **Detección de "casi lo tenéis"** cuando las palabras se parecen mucho
-- 🌙 **Modo oscuro** que se guarda en localStorage
-- 🎵 **Soniditos** generados por código (sin archivos de audio, pura Web Audio API)
-- 🎉 **Confetti** cuando ganáis
-- 📋 **Botón de copiar** el código de sala
-- 📱 Funciona decentemente en **móvil**
-- 🧠 El historial de rondas anteriores se queda visible para que podáis converger
-
----
-
-## Variables de entorno
-
-### Backend
-```
-PORT=3001
-CORS_ORIGIN=http://localhost:5173
-```
-
-### Frontend
-```
-VITE_BACKEND_URL=http://localhost:3001
-```
-
-Hay archivos `.env.example` en ambas carpetas.
-
----
-
-TFG DAW · 2025
