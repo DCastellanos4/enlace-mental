@@ -21,20 +21,26 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
-import { Users, UserPlus, ArrowLeft, Play, Send, RefreshCw, Trophy, LogIn, CheckCircle2, UserX, UserCircle, Sun, Moon, Clipboard, Clock, Flame } from 'lucide-react';
+import { Users, UserPlus, ArrowLeft, Play, Send, RefreshCw, Trophy, LogIn, CheckCircle2, UserX, UserCircle, Sun, Moon, Clipboard, Clock, Flame, Link2, Zap } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import { initAudio, playPop, playTick, playWin } from './utils/sfx';
 import { Logo } from './components/Logo';
 import logoApp from './assets/logoApp.png';
 
-// La URL del backend se lee desde las variables de entorno de Vite.
-// En local apunta a localhost, en producción se configura en el .env del contenedor.
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
+const CATEGORIES = ['Free', 'Movies', 'Food', 'Tech'];
 
-// Creamos la conexión Socket.IO a nivel de módulo (fuera del componente)
-// para que sea un único socket compartido durante toda la vida de la app,
-// en lugar de crear uno nuevo con cada renderización del componente.
+const getPlayerId = () => {
+  let id = localStorage.getItem('em_player_id');
+  if (!id) {
+    id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
+    localStorage.setItem('em_player_id', id);
+  }
+  return id;
+};
+const PLAYER_ID = getPlayerId();
+
 const socket = io(BACKEND_URL);
 
 // Componente de animación de entrada/salida para las transiciones entre pantallas.
@@ -78,9 +84,25 @@ function App() {
   const [currentRound, setCurrentRound] = useState(1);
   const [closeMatch, setCloseMatch] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [totalRounds, setTotalRounds] = useState(1);
   const [authLoading, setAuthLoading] = useState(false);
   const [authSlow, setAuthSlow] = useState(false);
+  const [pendingRoom, setPendingRoom] = useState(null);
+  const [category, setCategory] = useState('Free');
+  const [streak, setStreak] = useState(0);
+  const [bestRounds, setBestRounds] = useState(null);
+  const [isPublic, setIsPublic] = useState(false);
+  const currentRoomRef = useRef(null);
+
+  useEffect(() => {
+    currentRoomRef.current = currentRoom;
+    if (currentRoom) {
+      localStorage.setItem('em_room', currentRoom);
+    } else {
+      localStorage.removeItem('em_room');
+    }
+  }, [currentRoom]);
   
   // Tema oscuro/claro: persistimos la preferencia en localStorage para que
   // el usuario no tenga que volver a elegirlo cada vez que abre la app.
@@ -101,26 +123,81 @@ function App() {
     }
   }, [isDarkMode]);
 
-  // Hook principal de ciclo de vida: se ejecuta una sola vez al montar el componente.
-  // Aquí centralizamos dos responsabilidades clave:
-  //   1. Recuperar la sesión guardada para no obligar al usuario a hacer login tras F5.
-  //   2. Registrar todos los listeners de Socket.IO para reaccionar a los eventos del servidor.
+  const applyRoomState = (res) => {
+    setCurrentRoom(res.roomCode);
+    if (res.players) setPlayers(res.players);
+    if (res.category) setCategory(res.category);
+    if (res.streak !== undefined) setStreak(res.streak);
+    if (res.bestRounds !== undefined) setBestRounds(res.bestRounds);
+    setIsPublic(!!res.isPublic);
+    if (res.round) setCurrentRound(res.round);
+    if (res.writeTimeLeft !== undefined) setWriteTimeLeft(res.writeTimeLeft);
+    setGameState(res.phase && res.phase !== 'lobby' ? res.phase : 'waiting');
+    setError('');
+  };
+
+  const joinRoomByCode = (code, username) => {
+    const cleanCode = code.trim().toUpperCase();
+    socket.emit('joinRoom', { roomCode: cleanCode, username, playerId: PLAYER_ID }, (response) => {
+      if (response.success) {
+        applyRoomState(response);
+      } else {
+        setError(response.message);
+      }
+    });
+  };
+
   useEffect(() => {
-    // 1. Persistencia de sesión: si hay token guardado, lo restauramos y saltamos al lobby.
-    //    El token JWT contiene la info del usuario, así que no hace falta una petición extra.
     const savedToken = localStorage.getItem('em_token');
     const savedUser = localStorage.getItem('em_user');
-    
+    const urlRoom = new URLSearchParams(window.location.search).get('room')?.trim().toUpperCase() || null;
+
+    if (urlRoom) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+
     if (savedToken && savedUser) {
+      const parsedUser = JSON.parse(savedUser);
       setToken(savedToken);
-      setCurrentUser(JSON.parse(savedUser));
-      setGameState('lobby'); // Saltamos el auth si ya tenemos token
+      setCurrentUser(parsedUser);
+      setGameState('lobby');
+
+      if (urlRoom) {
+        joinRoomByCode(urlRoom, parsedUser.username);
+      } else {
+        const savedRoom = localStorage.getItem('em_room');
+        if (savedRoom) {
+          socket.emit('rejoinRoom', { roomCode: savedRoom, playerId: PLAYER_ID }, (res) => {
+            if (res?.success) {
+              applyRoomState(res);
+            } else {
+              localStorage.removeItem('em_room');
+            }
+          });
+        }
+      }
+    } else if (urlRoom) {
+      setPendingRoom(urlRoom);
+      setAuthTab('guest');
     }
     setLoading(false);
-    
-    // 2. Listeners de Socket.IO: cada uno actualiza el estado de React
-    //    cuando llega un evento del servidor, provocando un re-render automático.
+
+    socket.on('connect', () => {
+      if (currentRoomRef.current) {
+        socket.emit('rejoinRoom', { roomCode: currentRoomRef.current, playerId: PLAYER_ID }, (res) => {
+          if (res?.success) applyRoomState(res);
+        });
+      }
+    });
+
     socket.on('roomUpdated', (updatedPlayers) => setPlayers(updatedPlayers));
+
+    socket.on('roomMetaUpdated', (meta) => {
+      if (meta.category) setCategory(meta.category);
+      if (meta.streak !== undefined) setStreak(meta.streak);
+      if (meta.bestRounds !== undefined) setBestRounds(meta.bestRounds);
+      if (meta.isPublic !== undefined) setIsPublic(meta.isPublic);
+    });
 
     socket.on('gameStarted', (data) => {
       const updatedPlayers = data.players || data;
@@ -128,6 +205,9 @@ function App() {
       setGameState('writing');
       setMyWordInput('');
       setCurrentRound(data.round || 1);
+      if (data.category) setCategory(data.category);
+      if (data.streak !== undefined) setStreak(data.streak);
+      if (data.bestRounds !== undefined) setBestRounds(data.bestRounds);
       setCloseMatch(false);
     });
 
@@ -144,20 +224,20 @@ function App() {
 
     socket.on('countdownTimer', (count) => {
       setCountdown(count);
-      if(count > 0) playTick();
+      if (count > 0) playTick();
     });
 
-    socket.on('gameWon', ({ winningWord, players, rounds }) => {
+    socket.on('gameWon', ({ winningWord, players, rounds, streak: s, bestRounds: br }) => {
       setPlayers(players);
       setWinningWord(winningWord);
       setTotalRounds(rounds || 1);
+      if (s !== undefined) setStreak(s);
+      if (br !== undefined) setBestRounds(br);
       setGameState('finished');
       playWin();
-    // Lanzamos confetti varias veces para asegurar que el efecto sea espectacular.
-      // Canvas Confetti es una librería ligera que usa un canvas 2D superpuesto.
       const fire = () => confetti({
-        particleCount: 150, 
-        spread: 100, 
+        particleCount: 150,
+        spread: 100,
         origin: { y: 0.6 },
         colors: ['#8B5CF6', '#EC4899', '#FBBF24', '#10B981']
       });
@@ -166,11 +246,13 @@ function App() {
       setTimeout(fire, 700);
     });
 
-    socket.on('gameReset', () => {
+    socket.on('gameReset', (meta) => {
       setGameState('waiting');
       setWinningWord('');
       setCurrentRound(1);
       setCloseMatch(false);
+      if (meta?.streak !== undefined) setStreak(meta.streak);
+      if (meta?.bestRounds !== undefined) setBestRounds(meta.bestRounds);
     });
 
     socket.on('kicked', () => {
@@ -180,11 +262,10 @@ function App() {
       setError('You were kicked from the room.');
     });
 
-    // IMPORTANTE: Cleanup function de useEffect — se ejecuta cuando el componente
-    // se desmonta. Eliminamos todos los listeners para evitar fugas de memoria
-    // y que un mismo evento se procese más de una vez si el componente se vuelve a montar.
     return () => {
+      socket.off('connect');
       socket.off('roomUpdated');
+      socket.off('roomMetaUpdated');
       socket.off('gameStarted');
       socket.off('gameStateUpdated');
       socket.off('writeTimer');
@@ -195,9 +276,6 @@ function App() {
     };
   }, []);
 
-  // handleAuth gestiona los tres flujos de entrada: login, registro e invitado.
-  // En lugar de tener tres funciones separadas, el parámetro 'type' selecciona
-  // el endpoint correspondiente, reduciendo la duplicación de código.
   const handleAuth = async (e, type) => {
     e.preventDefault();
     if (authLoading) return;
@@ -231,6 +309,12 @@ function App() {
 
       setGameState('lobby');
       setError('');
+
+      if (pendingRoom) {
+        const roomToJoin = pendingRoom;
+        setPendingRoom(null);
+        joinRoomByCode(roomToJoin, data.user.username);
+      }
     } catch (err) {
       setError(err.message || 'Could not reach server');
     } finally {
@@ -243,12 +327,19 @@ function App() {
   const handleCreateRoom = (e) => {
     e.preventDefault();
     initAudio();
-    socket.emit('createRoom', { username: currentUser.username }, (response) => {
+    socket.emit('createRoom', { username: currentUser.username, playerId: PLAYER_ID }, (response) => {
       if (response.success) {
-        setCurrentRoom(response.roomCode);
-        setPlayers([{ id: socket.id, username: currentUser.username, isHost: true, currentWord: '' }]);
-        setGameState('waiting');
-        setError('');
+        applyRoomState(response);
+      }
+    });
+  };
+
+  const handleQuickMatch = (e) => {
+    e.preventDefault();
+    initAudio();
+    socket.emit('quickMatch', { username: currentUser.username, playerId: PLAYER_ID }, (response) => {
+      if (response.success) {
+        applyRoomState(response);
       }
     });
   };
@@ -257,23 +348,16 @@ function App() {
     e.preventDefault();
     initAudio();
     if (!roomCode.trim()) return setError('Enter a room code');
-
-    socket.emit('joinRoom', { roomCode: roomCode.trim().toUpperCase(), username: currentUser.username }, (response) => {
-      if (response.success) {
-        setCurrentRoom(roomCode.trim().toUpperCase());
-        setGameState('waiting');
-        setError('');
-      } else {
-        setError(response.message);
-      }
-    });
+    joinRoomByCode(roomCode, currentUser.username);
   };
 
   const handleLogout = () => {
     localStorage.removeItem('em_token');
     localStorage.removeItem('em_user');
+    localStorage.removeItem('em_room');
     setToken(null);
     setCurrentUser(null);
+    setCurrentRoom(null);
     setGameState('auth');
   };
 
@@ -281,6 +365,10 @@ function App() {
     socket.emit('leaveRoom', { roomCode: currentRoom }, () => {
       setCurrentRoom(null);
       setPlayers([]);
+      setStreak(0);
+      setBestRounds(null);
+      setIsPublic(false);
+      setCategory('Free');
       setGameState('lobby');
       setRoomCode('');
     });
@@ -288,6 +376,10 @@ function App() {
 
   const handleKickPlayer = (targetId) => {
     socket.emit('kickPlayer', { roomCode: currentRoom, targetSocketId: targetId });
+  };
+
+  const handleCategoryChange = (newCategory) => {
+    socket.emit('setCategory', { roomCode: currentRoom, category: newCategory });
   };
 
   const handleAddBot = () => {
@@ -326,9 +418,18 @@ function App() {
     });
   };
 
-  // Determinamos si el usuario actual es el host buscando su socket.id en la lista
-  // de jugadores. Esto decide si se muestra el botón de 'EMPEZAR' o el mensaje de espera.
-  const amIHost = players.find(p => p.id === socket.id)?.isHost || false;
+  const handleCopyInviteLink = () => {
+    if (!currentRoom) return;
+    const url = `${window.location.origin}/?room=${currentRoom}`;
+    navigator.clipboard.writeText(url).then(() => {
+      setCopiedLink(true);
+      playPop();
+      setTimeout(() => setCopiedLink(false), 2000);
+    });
+  };
+
+  const isMe = (p) => (p.playerId ? p.playerId === PLAYER_ID : p.id === socket.id);
+  const amIHost = players.find(isMe)?.isHost || false;
 
   const btnClass = "font-black py-4 rounded-2xl border-4 border-brand-dark shadow-brutal hover:shadow-brutal-sm hover:translate-y-[2px] transition-all flex justify-center items-center gap-2 active:shadow-none active:translate-y-[6px]";
   const inputClass = "w-full px-5 py-4 bg-white border-4 border-brand-dark rounded-2xl shadow-brutal-sm focus:outline-none focus:translate-y-[2px] focus:shadow-brutal-hover transition-all font-bold text-brand-dark placeholder-gray-400";
@@ -392,6 +493,11 @@ function App() {
               ))}
             </div>
 
+            {pendingRoom && (
+              <p className="text-brand-dark bg-brand-accent border-4 border-brand-dark font-black text-center mb-4 p-3 rounded-xl shadow-brutal-sm">
+                Invited to room <span className="font-mono">{pendingRoom}</span> — pick a nickname to join!
+              </p>
+            )}
             {error && <p className="text-white bg-red-500 border-4 border-brand-dark font-bold text-center mb-6 p-3 rounded-xl shadow-brutal-sm transform -rotate-1">{error}</p>}
             
             <form onSubmit={(e) => handleAuth(e, authTab)} className="space-y-5">
@@ -467,6 +573,13 @@ function App() {
               <Users size={28} /> Create Room
             </button>
 
+            <button 
+              onClick={handleQuickMatch}
+              className={`w-full bg-brand-secondary text-white text-xl ${btnClass}`}
+            >
+              <Zap size={24} /> Quick Match (2–4 Players)
+            </button>
+
             <div className="relative flex items-center">
               <div className="flex-grow border-t-4 border-brand-dark border-dotted"></div>
               <span className="flex-shrink-0 mx-4 font-black uppercase text-brand-dark bg-brand-bg px-4 py-1 rounded-xl border-4 border-brand-dark">Join Friends</span>
@@ -507,7 +620,9 @@ function App() {
               <ArrowLeft size={20} strokeWidth={3} /> Leave
             </button>
             <div className="text-center transform rotate-1">
-              <p className="text-sm font-black uppercase mb-1 bg-brand-secondary text-white px-3 rounded-xl border-2 border-brand-dark inline-block shadow-brutal-sm">Share this code</p>
+              <p className="text-sm font-black uppercase mb-1 bg-brand-secondary text-white px-3 rounded-xl border-2 border-brand-dark inline-block shadow-brutal-sm">
+                {isPublic ? 'Public Match' : 'Share this code'}
+              </p>
               <div className="flex items-center gap-2 justify-center">
                 <div className="text-4xl sm:text-5xl font-mono font-black tracking-widest text-brand-dark">
                   {currentRoom}
@@ -521,15 +636,53 @@ function App() {
                 >
                   {copied ? <CheckCircle2 size={20} className="text-brand-success" strokeWidth={3} /> : <Clipboard size={20} className="text-brand-dark" strokeWidth={3} />}
                 </motion.button>
+                <motion.button 
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.95 }}
+                  onClick={handleCopyInviteLink}
+                  className="px-3 py-2 bg-brand-accent border-2 border-brand-dark rounded-xl font-black text-xs text-brand-dark flex items-center gap-1"
+                  title="Copy Invite Link"
+                >
+                  {copiedLink ? <CheckCircle2 size={16} className="text-brand-success" strokeWidth={3} /> : <Link2 size={16} strokeWidth={3} />}
+                  {copiedLink ? 'Link Copied!' : 'Copy Link'}
+                </motion.button>
               </div>
               {copied && <span className="text-xs font-bold text-brand-success">Copied!</span>}
             </div>
-            <div className="w-[110px] hidden sm:block"></div>
+            <div className="flex flex-col items-end gap-1">
+              {streak > 0 && (
+                <span className="text-xs font-black bg-brand-accent text-brand-dark border-2 border-brand-dark px-2.5 py-1 rounded-xl">
+                  🔥 {streak} Streak {bestRounds ? `· ⚡ Best: ${bestRounds}r` : ''}
+                </span>
+              )}
+            </div>
           </header>
+
+          {/* Category Selector */}
+          <div className="flex flex-wrap items-center justify-center gap-2 mb-6">
+            <span className="text-xs font-black uppercase text-brand-dark/60 mr-1">Category:</span>
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                disabled={!amIHost}
+                onClick={() => handleCategoryChange(cat)}
+                className={`px-3.5 py-1.5 rounded-xl border-2 border-brand-dark font-black text-xs transition-all ${
+                  category === cat
+                    ? 'bg-brand-primary text-white shadow-brutal-sm'
+                    : amIHost
+                      ? 'bg-white text-brand-dark hover:bg-gray-100'
+                      : 'bg-white/60 text-brand-dark/50 cursor-default'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
 
           <div className="flex-1 flex flex-col">
             <div className="flex justify-between items-end mb-6 px-2">
-              <h3 className="text-2xl sm:text-3xl font-black text-brand-dark">Players <span className="text-gray-400">({players.length}/8)</span></h3>
+              <h3 className="text-2xl sm:text-3xl font-black text-brand-dark">Players <span className="text-gray-400">({players.length}/{isPublic ? 4 : 8})</span></h3>
+              {isPublic && <span className="text-xs font-black text-brand-secondary animate-pulse">Auto-starts when 2+ players join...</span>}
             </div>
             
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 sm:gap-6 mb-auto">
@@ -538,7 +691,7 @@ function App() {
                   <motion.div 
                     initial={{ opacity: 0, scale: 0.5, rotate: -5 }} animate={{ opacity: 1, scale: 1, rotate: 0 }} exit={{ opacity: 0, scale: 0.5 }}
                     key={p.id} 
-                    className={`bg-white border-4 border-brand-dark p-4 sm:p-6 rounded-3xl shadow-brutal flex flex-col items-center relative group ${p.id === socket.id ? 'bg-brand-accent/20' : ''}`}
+                    className={`bg-white border-4 border-brand-dark p-4 sm:p-6 rounded-3xl shadow-brutal flex flex-col items-center relative group ${isMe(p) ? 'bg-brand-accent/20' : ''} ${p.disconnected ? 'opacity-60' : ''}`}
                   >
                     {p.isHost && (
                       <div className="absolute -top-4 bg-brand-accent text-brand-dark border-4 border-brand-dark text-xs font-black uppercase px-4 py-1 rounded-full shadow-brutal-sm transform -rotate-6">
@@ -554,7 +707,8 @@ function App() {
                       {p.username.charAt(0).toUpperCase()}
                     </div>
                     <p className="font-black text-lg sm:text-xl text-brand-dark truncate w-full text-center">{p.username}</p>
-                    {p.id === socket.id && <p className="text-sm font-bold text-brand-secondary mt-1">You</p>}
+                    {isMe(p) && <p className="text-sm font-bold text-brand-secondary mt-1">You</p>}
+                    {p.disconnected && <p className="text-xs font-bold text-amber-600 mt-1 animate-pulse">Reconnecting...</p>}
                   </motion.div>
                 ))}
               </AnimatePresence>
@@ -603,7 +757,7 @@ function App() {
   if (['writing', 'countdown', 'reveal'].includes(gameState)) {
     const isReveal = gameState === 'reveal';
     const isWriting = gameState === 'writing';
-    const amIReady = players.find(p => p.id === socket.id)?.isReady;
+    const amIReady = players.find(isMe)?.isReady;
 
     // Calcular el porcentaje restante para la barra del timer
     const timerPercent = (writeTimeLeft / 30) * 100;
@@ -644,10 +798,15 @@ function App() {
                </motion.button>
              </div>
              
-             {/* Round indicator */}
-             <div className="font-black text-lg sm:text-2xl uppercase tracking-wider text-brand-dark bg-gray-100 px-4 sm:px-6 py-2 rounded-xl border-4 border-brand-dark shadow-brutal-sm flex items-center gap-2">
-               <Clock size={20} strokeWidth={3} />
-               Round {currentRound}
+             {/* Round & Category indicator */}
+             <div className="flex items-center gap-2">
+               <div className="font-black text-lg sm:text-2xl uppercase tracking-wider text-brand-dark bg-gray-100 px-4 sm:px-6 py-2 rounded-xl border-4 border-brand-dark shadow-brutal-sm flex items-center gap-2">
+                 <Clock size={20} strokeWidth={3} />
+                 Round {currentRound}
+               </div>
+               <div className="font-black text-xs sm:text-sm uppercase text-white bg-brand-primary px-3 py-2 rounded-xl border-4 border-brand-dark shadow-brutal-sm">
+                 {category}
+               </div>
              </div>
 
              <div className="flex items-center gap-3">
@@ -715,7 +874,7 @@ function App() {
                     initial={{ opacity: 0, y: 70, scale: 0.7, rotate: Math.random() * 10 - 5 }} 
                     animate={{ opacity: 1, y: 0, scale: 1, rotate: 0 }} 
                     transition={{ type: "spring", stiffness: 250, damping: 20, delay: index * 0.1 }}
-                    className={`p-4 sm:p-6 rounded-3xl border-4 border-brand-dark shadow-brutal flex items-center gap-4 sm:gap-6 bg-white ${p.id === socket.id ? 'ring-4 ring-brand-primary ring-offset-4 ring-offset-brand-bg' : ''}`}
+                    className={`p-4 sm:p-6 rounded-3xl border-4 border-brand-dark shadow-brutal flex items-center gap-4 sm:gap-6 bg-white ${isMe(p) ? 'ring-4 ring-brand-primary ring-offset-4 ring-offset-brand-bg' : ''} ${p.disconnected ? 'opacity-60' : ''}`}
                   >
                     <div className="relative">
                       <div className="w-14 h-14 sm:w-20 sm:h-20 bg-white border-4 border-brand-dark shadow-brutal-sm rounded-2xl flex items-center justify-center text-2xl sm:text-4xl font-black text-brand-dark">
@@ -729,7 +888,10 @@ function App() {
                     </div>
                     
                     <div className="flex-1 min-w-0">
-                      <p className="text-base sm:text-lg font-black text-brand-dark mb-2">{p.username} {p.id === socket.id && <span className="text-brand-primary">(You)</span>}</p>
+                      <p className="text-base sm:text-lg font-black text-brand-dark mb-2">
+                        {p.username} {isMe(p) && <span className="text-brand-primary">(You)</span>}
+                        {p.disconnected && <span className="text-xs text-amber-600 ml-2 animate-pulse">(reconnecting...)</span>}
+                      </p>
                       <div className="bg-gray-100 border-4 border-brand-dark shadow-brutal-sm min-h-[50px] sm:min-h-[70px] rounded-2xl flex items-center px-3 sm:px-5 py-2 sm:py-3">
                         {showWord ? (
                            <motion.div 
@@ -812,7 +974,17 @@ function App() {
           
           <h1 className="text-5xl sm:text-7xl font-black text-brand-dark mb-4 transform -rotate-2" style={{WebkitTextStroke: '2px white'}}>MIND LINK!</h1>
           
-          <p className="text-lg font-black text-brand-dark/60 mb-6">Matched in {totalRounds} {totalRounds === 1 ? 'round' : 'rounds'}</p>
+          <p className="text-lg font-black text-brand-dark/60 mb-4">Matched in {totalRounds} {totalRounds === 1 ? 'round' : 'rounds'}</p>
+          <div className="flex justify-center gap-3 mb-6">
+            <span className="bg-brand-accent text-brand-dark border-4 border-brand-dark px-4 py-1.5 rounded-2xl font-black text-sm shadow-brutal-sm">
+              🔥 Streak: {streak}
+            </span>
+            {bestRounds && (
+              <span className="bg-white text-brand-dark border-4 border-brand-dark px-4 py-1.5 rounded-2xl font-black text-sm shadow-brutal-sm">
+                ⚡ Best: {bestRounds} {bestRounds === 1 ? 'round' : 'rounds'}
+              </span>
+            )}
+          </div>
           
           <motion.div 
              initial={{ y: 50, scale: 0.8 }} animate={{ y: 0, scale: 1 }} transition={{ delay: 0.5, type: "spring" }}
